@@ -22,9 +22,24 @@ Repository Tugas Akhir untuk estimasi gramasi dan kalori jajanan pasar.
 
 ## Dataset
 
-Folder `02_Dataset/` (~3,4 GB, 15.964 file) tidak disimpan langsung di repository GitHub dan dikecualikan melalui `.gitignore`.
+Folder `02_Dataset/` (~3,4 GB, 15.964 file) tidak disimpan langsung di repository GitHub dan dikecualikan melalui `.gitignore`. Seluruh arsip dataset tersedia di Google Drive (akses publik **Anyone with the link - Viewer**):
 
-- **Link Unduhan Dataset**: `[Tambahkan link Google Drive / Kaggle / Hugging Face di sini]`
+- **Link Unduhan Dataset (Google Drive)**: https://drive.google.com/drive/folders/1jkwNb5OaMSLcpvnEcyYh9qjTZD2jD0Sw
+
+Daftar arsip di folder Drive:
+- **Dataset Primer (~56 MB + Foto Asli 1,77 GB)**:
+  - `01_Foto_Asli.zip`
+  - `02_Data_Penimbangan.zip`
+  - `03_Label_Gramasi.zip`
+  - `05_Dataset_Final.zip`
+  - `06_Roboflow_Expert_Asli.zip`
+  - `08_Foto_Resize_Zhao.zip`
+- **Dataset Sekunder (~1,65 GB, opsional untuk pretraining)**:
+  - `07_Dataset_Sekunder_Nutrition5k.zip`
+  - `07_Dataset_Sekunder_segmentation-labels.zip`
+  - `07_Dataset_Sekunder_Nutrition5k_rgb_part1.zip`
+  - `07_Dataset_Sekunder_Nutrition5k_rgb_part2.zip`
+  - `07_Dataset_Sekunder_Nutrition5k_rgb_part3.zip`
 
 ### Cara Menyiapkan Dataset Setelah Clone
 
@@ -33,7 +48,7 @@ Folder `02_Dataset/` (~3,4 GB, 15.964 file) tidak disimpan langsung di repositor
    git clone https://github.com/Applepi121/TA_Estimasi_Gramasi_Kalori_Jajanan_pasar.git
    cd TA_Estimasi_Gramasi_Kalori_Jajanan_pasar
    ```
-2. Unduh dataset dari link di atas, lalu letakkan/ekstrak ke dalam folder `02_Dataset/` di root proyek dengan struktur subfolder berikut:
+2. Unduh file `.zip` yang dibutuhkan dari Google Drive di atas, lalu ekstrak langsung ke dalam folder `02_Dataset/` di root proyek (setiap arsip sudah membawa nama subfolder masing-masing) sehingga menghasilkan struktur:
    - `02_Dataset/01_Foto_Asli/`
    - `02_Dataset/02_Data_Penimbangan/`
    - `02_Dataset/03_Label_Gramasi/`
