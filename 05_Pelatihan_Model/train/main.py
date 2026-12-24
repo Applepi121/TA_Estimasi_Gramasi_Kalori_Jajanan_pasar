@@ -1,4 +1,4 @@
-"""Entry point pelatihan dan evaluasi model segmentasi + estimasi gramasi/kalori."""
+"""Entry point pretraining (Zhao) dan fine-tuning/evaluasi (dataset primer)."""
 
 import argparse
 import json
@@ -9,7 +9,6 @@ from typing import Optional
 import numpy as np
 import torch
 
-# Pastikan folder 05_Pelatihan_Model berada di sys.path agar import paket lokal selalu konsisten
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
@@ -19,6 +18,7 @@ from data.data_reader import (  # noqa: E402
     KELAS_JAJANAN,
     KKAL_PER_100G,
     NUM_CLASSES,
+    ZHAO_CLASS_NAMES,
     JajananSegmentationDataset,
 )
 from models.init_model import init_model  # noqa: E402
@@ -65,7 +65,7 @@ def fit_density_coefficients(train_dataset: JajananSegmentationDataset) -> dict[
     return coef
 
 
-def _compute_segmentation_metrics(conf_mat: np.ndarray) -> dict:
+def _compute_segmentation_metrics(conf_mat: np.ndarray, class_names: list[str]) -> dict:
     tp = np.diag(conf_mat).astype(np.float64)
     fp = conf_mat.sum(axis=0) - tp
     fn = conf_mat.sum(axis=1) - tp
@@ -81,8 +81,8 @@ def _compute_segmentation_metrics(conf_mat: np.ndarray) -> dict:
         "mIoU": float(np.nanmean(iou)),
         "mDice": float(np.nanmean(dice)),
         "per_class_iou": {
-            CLASS_NAMES[i]: (None if np.isnan(iou[i]) else float(iou[i]))
-            for i in range(len(CLASS_NAMES))
+            class_names[i]: (None if np.isnan(iou[i]) else float(iou[i]))
+            for i in range(len(class_names))
         },
     }
 
@@ -94,9 +94,10 @@ def run(
     criterion: torch.nn.Module,
     device: torch.device,
     density_coef: Optional[dict[str, float]] = None,
-    num_classes: int = NUM_CLASSES,
+    class_names: list[str] = CLASS_NAMES,
 ) -> dict:
-    """Menjalankan evaluasi segmentasi dan estimasi gramasi/kalori pada satu DataLoader."""
+    """Menjalankan evaluasi segmentasi dan (untuk dataset primer) estimasi gramasi/kalori."""
+    num_classes = len(class_names)
     model.eval()
     total_loss = 0.0
     n_batches = 0
@@ -143,7 +144,7 @@ def run(
                 err_berat_total.append(pred_w_total - true_w_total)
                 err_kalori_total.append(pred_c_total - true_c_total)
 
-    metrics = _compute_segmentation_metrics(conf_mat)
+    metrics = _compute_segmentation_metrics(conf_mat, class_names=class_names)
     metrics["loss"] = total_loss / max(n_batches, 1)
 
     if density_coef is not None and err_berat_total:
@@ -195,14 +196,12 @@ def train_one_epoch(
 
 def parse_args(argv=None) -> argparse.Namespace:
     default_root = MODULE_ROOT.parent
-    parser = argparse.ArgumentParser(description="Training & evaluasi U-Net Jajanan Pasar")
-    parser.add_argument("--root", type=Path, default=default_root, help="Root folder proyek")
-    parser.add_argument(
-        "--manifest",
-        type=Path,
-        default=default_root / "04_Preprocessing" / "primer_manifest_final.csv",
-        help="Path ke primer_manifest_final.csv",
+    parser = argparse.ArgumentParser(
+        description="Pretraining (Zhao) & Fine-tuning/Evaluasi U-Net Jajanan Pasar"
     )
+    parser.add_argument("--dataset", choices=["primer", "zhao"], default="primer")
+    parser.add_argument("--root", type=Path, default=default_root, help="Root folder proyek")
+    parser.add_argument("--manifest", type=Path, default=None, help="Path manifest CSV opsional")
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-3)
@@ -210,34 +209,45 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--image-height", type=int, default=480)
     parser.add_argument("--image-width", type=int, default=640)
     parser.add_argument("--num-workers", type=int, default=2)
-    parser.add_argument("--checkpoint", type=Path, default=None, help="Path checkpoint awal/eval")
+    parser.add_argument("--n-kelas", type=int, default=None, help="Filter jumlah kelas primer (mis. 1)")
+    parser.add_argument("--max-train-samples", type=int, default=None, help="Batasi sampel train (mis. 1)")
+    parser.add_argument("--max-eval-samples", type=int, default=None, help="Batasi sampel valid/test")
+    parser.add_argument("--checkpoint", type=Path, default=None, help="Checkpoint sama-kelas untuk lanjut/eval")
+    parser.add_argument("--pretrained", type=Path, default=None, help="Checkpoint pretraining Zhao untuk transfer")
     parser.add_argument("--eval-only", action="store_true", help="Hanya jalankan run() evaluasi")
-    parser.add_argument(
-        "--save-dir",
-        type=Path,
-        default=MODULE_ROOT / "checkpoints",
-        help="Direktori penyimpanan checkpoint terbaik",
-    )
+    parser.add_argument("--save-dir", type=Path, default=MODULE_ROOT / "checkpoints")
+    parser.add_argument("--save-name", type=str, default=None, help="Nama file checkpoint terbaik")
     return parser.parse_args(argv)
 
 
 def main(argv=None) -> dict:
     args = parse_args(argv)
+    if args.manifest is None:
+        fname = "primer_manifest_final.csv" if args.dataset == "primer" else "pretrain_zhao_split.csv"
+        args.manifest = args.root / "04_Preprocessing" / fname
+
+    class_names = CLASS_NAMES if args.dataset == "primer" else ZHAO_CLASS_NAMES
+    num_classes = len(class_names)
     image_size = (args.image_height, args.image_width)
 
     loaders, datasets = build_dataloaders(
         root_dir=args.root,
         manifest_path=args.manifest,
+        dataset_name=args.dataset,
         image_size=image_size,
         batch_size=args.batch_size,
         num_workers=args.num_workers,
+        n_kelas=args.n_kelas,
+        max_train_samples=args.max_train_samples,
+        max_eval_samples=args.max_eval_samples,
     )
 
     bundle = init_model(
-        num_classes=NUM_CLASSES,
+        num_classes=num_classes,
         base_channels=args.base_channels,
         lr=args.lr,
         checkpoint_path=args.checkpoint,
+        pretrained_path=args.pretrained,
     )
     model = bundle["model"]
     criterion = bundle["criterion"]
@@ -245,15 +255,26 @@ def main(argv=None) -> dict:
     scheduler = bundle["scheduler"]
     device = bundle["device"]
 
-    print(f"Device: {device} | Train={len(datasets['train'])}, Valid={len(datasets['valid'])}, Test={len(datasets['testing'])}")
+    split_info = ", ".join(f"{k}={len(v)}" for k, v in datasets.items())
+    print(f"Dataset={args.dataset} ({num_classes} kelas) | Device={device} | {split_info}")
 
-    density_coef = fit_density_coefficients(
-        JajananSegmentationDataset(args.manifest, args.root, split="train", transform=None)
-    )
-    print("Koefisien gramasi train (g/mm2):", {k: round(v, 5) for k, v in density_coef.items()})
+    density_coef = None
+    if args.dataset == "primer":
+        density_coef = fit_density_coefficients(
+            JajananSegmentationDataset(
+                args.manifest,
+                args.root,
+                split="train",
+                transform=None,
+                n_kelas=args.n_kelas,
+                max_samples=args.max_train_samples,
+            )
+        )
+        print("Koefisien gramasi train (g/mm2):", {k: round(v, 5) for k, v in density_coef.items()})
 
     args.save_dir.mkdir(parents=True, exist_ok=True)
-    best_ckpt = args.save_dir / "best_unet_jajanan_pasar.pth"
+    default_name = "pretrained_zhao.pth" if args.dataset == "zhao" else "best_unet_jajanan_pasar.pth"
+    best_ckpt = args.save_dir / (args.save_name or default_name)
 
     if not args.eval_only:
         best_miou = -1.0
@@ -261,7 +282,14 @@ def main(argv=None) -> dict:
 
         for epoch in range(1, args.epochs + 1):
             train_loss = train_one_epoch(model, loaders["train"], criterion, optimizer, device, scaler)
-            val_metrics = run(model, loaders["valid"], criterion, device, density_coef=density_coef)
+            val_metrics = run(
+                model,
+                loaders["valid"],
+                criterion,
+                device,
+                density_coef=density_coef,
+                class_names=class_names,
+            )
             scheduler.step(val_metrics["mIoU"])
 
             print(
@@ -271,22 +299,36 @@ def main(argv=None) -> dict:
             )
             if val_metrics["mIoU"] > best_miou:
                 best_miou = val_metrics["mIoU"]
-                torch.save({"epoch": epoch, "model_state_dict": model.state_dict(), "val_mIoU": best_miou}, best_ckpt)
+                torch.save(
+                    {"epoch": epoch, "model_state_dict": model.state_dict(), "val_mIoU": best_miou},
+                    best_ckpt,
+                )
 
         if best_ckpt.exists():
             state = torch.load(best_ckpt, map_location=device, weights_only=True)
             model.load_state_dict(state["model_state_dict"])
 
-    eval_results = {
-        "valid": run(model, loaders["valid"], criterion, device, density_coef=density_coef),
-        "testing": run(model, loaders["testing"], criterion, device, density_coef=density_coef),
-    }
+    eval_results = {}
+    for eval_split in ("valid", "testing"):
+        if eval_split in loaders:
+            eval_results[eval_split] = run(
+                model,
+                loaders[eval_split],
+                criterion,
+                device,
+                density_coef=density_coef,
+                class_names=class_names,
+            )
+
     print("\nHasil evaluasi akhir:")
     print(json.dumps(eval_results, indent=2))
 
     runs_dir = MODULE_ROOT / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
-    (runs_dir / "eval_results.json").write_text(json.dumps(eval_results, indent=2), encoding="utf-8")
+    out_tag = Path(args.save_name or default_name).stem
+    (runs_dir / f"eval_{out_tag}.json").write_text(
+        json.dumps(eval_results, indent=2), encoding="utf-8"
+    )
     return eval_results
 
 

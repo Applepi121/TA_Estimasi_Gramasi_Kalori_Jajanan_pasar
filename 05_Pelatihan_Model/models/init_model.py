@@ -1,4 +1,4 @@
-"""Inisialisasi model, fungsi loss, optimizer, scheduler, dan pemuatan checkpoint."""
+"""Inisialisasi model, fungsi loss, transfer bobot pretraining, optimizer, dan scheduler."""
 
 from pathlib import Path
 from typing import Optional
@@ -46,6 +46,19 @@ class SegmentationLoss(nn.Module):
         return self.ce_weight * ce_loss + self.dice_weight * dice_loss
 
 
+def _load_pretrained_backbone(model: nn.Module, path: Path, device: torch.device) -> None:
+    """Memuat bobot dari checkpoint pretraining (mis. Zhao 2 kelas) dan melewati head outc jika beda ukuran."""
+    state = torch.load(path, map_location=device, weights_only=True)
+    src_dict = state["model_state_dict"] if "model_state_dict" in state else state
+    dst_dict = model.state_dict()
+
+    matched = {k: v for k, v in src_dict.items() if k in dst_dict and dst_dict[k].shape == v.shape}
+    skipped = [k for k in src_dict if k not in matched]
+    dst_dict.update(matched)
+    model.load_state_dict(dst_dict)
+    print(f"Loaded pretrained weights from {path}: {len(matched)} tensor dimuat, dilewati={skipped}")
+
+
 def init_model(
     in_channels: int = 3,
     num_classes: int = 6,
@@ -54,6 +67,7 @@ def init_model(
     weight_decay: float = 1e-4,
     device: Optional[torch.device] = None,
     checkpoint_path: Optional[str | Path] = None,
+    pretrained_path: Optional[str | Path] = None,
 ) -> dict:
     """Menginisialisasi UNet, criterion, optimizer, dan scheduler."""
     if device is None:
@@ -69,6 +83,8 @@ def init_model(
         state = torch.load(checkpoint_path, map_location=device, weights_only=True)
         model_state = state["model_state_dict"] if "model_state_dict" in state else state
         model.load_state_dict(model_state)
+    elif pretrained_path is not None and Path(pretrained_path).exists():
+        _load_pretrained_backbone(model, Path(pretrained_path), device)
 
     criterion = SegmentationLoss(num_classes=num_classes).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)

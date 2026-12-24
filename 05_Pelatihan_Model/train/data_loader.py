@@ -2,7 +2,7 @@
 
 import random
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 import torch
@@ -12,7 +12,7 @@ from torchvision.transforms import ColorJitter
 from torchvision.transforms import functional as TF
 from torchvision.transforms.functional import InterpolationMode
 
-from data.data_reader import JajananSegmentationDataset
+from data.data_reader import JajananSegmentationDataset, ZhaoSegmentationDataset
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -33,12 +33,10 @@ class SegmentationTransform:
     def __call__(
         self, image: Image.Image, mask: Image.Image
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        # 1. Resize ke ukuran seragam (mask wajib NEAREST agar indeks kelas 0..5 tetap bulat)
         if image.size != (self.image_size[1], self.image_size[0]):
             image = TF.resize(image, list(self.image_size), interpolation=InterpolationMode.BILINEAR)
             mask = TF.resize(mask, list(self.image_size), interpolation=InterpolationMode.NEAREST)
 
-        # 2. Augmentasi hanya pada split train
         if self.is_train:
             if random.random() < 0.5:
                 image = TF.hflip(image)
@@ -70,7 +68,6 @@ class SegmentationTransform:
             if random.random() < 0.5:
                 image = self.color_jitter(image)
 
-        # 3. Konversi ke Tensor + normalisasi ImageNet
         image_t = TF.to_tensor(image)
         image_t = TF.normalize(image_t, mean=IMAGENET_MEAN, std=IMAGENET_STD)
 
@@ -84,28 +81,49 @@ class SegmentationTransform:
 def build_dataloaders(
     root_dir: str | Path,
     manifest_path: str | Path,
+    dataset_name: str = "primer",
     image_size: Tuple[int, int] = (480, 640),
     batch_size: int = 8,
     num_workers: int = 2,
-) -> Tuple[dict[str, DataLoader], dict[str, JajananSegmentationDataset]]:
-    """Membangun dataset dan DataLoader untuk train, valid, dan testing."""
+    n_kelas: Optional[int] = None,
+    max_train_samples: Optional[int] = None,
+    max_eval_samples: Optional[int] = None,
+) -> Tuple[dict[str, DataLoader], dict]:
+    """Membangun dataset dan DataLoader untuk dataset 'primer' atau 'zhao'."""
     pin_memory = torch.cuda.is_available()
+    splits = ("train", "valid", "testing") if dataset_name == "primer" else ("train", "valid")
     loaders = {}
     datasets = {}
 
-    for split in ("train", "valid", "testing"):
+    for split in splits:
         is_train = split == "train"
         transform = SegmentationTransform(image_size=image_size, is_train=is_train)
-        ds = JajananSegmentationDataset(
-            manifest_path=manifest_path,
-            root_dir=root_dir,
-            split=split,
-            transform=transform,
-        )
+        max_samples = max_train_samples if is_train else max_eval_samples
+
+        if dataset_name == "primer":
+            ds = JajananSegmentationDataset(
+                manifest_path=manifest_path,
+                root_dir=root_dir,
+                split=split,
+                transform=transform,
+                n_kelas=n_kelas,
+                max_samples=max_samples,
+            )
+        elif dataset_name == "zhao":
+            ds = ZhaoSegmentationDataset(
+                manifest_path=manifest_path,
+                root_dir=root_dir,
+                split=split,
+                transform=transform,
+                max_samples=max_samples,
+            )
+        else:
+            raise ValueError(f"dataset_name tidak dikenal: {dataset_name}")
+
         datasets[split] = ds
         loaders[split] = DataLoader(
             ds,
-            batch_size=batch_size,
+            batch_size=min(batch_size, len(ds)),
             shuffle=is_train,
             num_workers=num_workers,
             pin_memory=pin_memory,
