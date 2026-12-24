@@ -1,0 +1,25 @@
+split,subset,target,n_foto,MAE,RMSE
+valid,semua foto,berat kue_lapis (g),56,10.17,12.98
+valid,semua foto,berat kue_lumpur (g),56,6.18,7.77
+valid,semua foto,berat onde_onde (g),56,0.89,1.02
+valid,semua foto,berat tempe_goreng (g),56,29.46,30.47
+valid,semua foto,berat total (g),112,19.76,26.36
+valid,semua foto,kalori total (kkal),112,69.53,93.12
+valid,hanya foto 1 jenis,berat kue_lapis (g),8,11.0,13.93
+valid,hanya foto 1 jenis,berat kue_lumpur (g),8,6.18,7.77
+valid,hanya foto 1 jenis,berat onde_onde (g),8,0.9,1.03
+valid,hanya foto 1 jenis,berat tempe_goreng (g),8,29.46,30.47
+valid,hanya foto 1 jenis,berat total (g),32,11.89,17.21
+valid,hanya foto 1 jenis,kalori total (kkal),32,41.73,60.9
+testing,semua foto,berat kue_lapis (g),56,12.12,14.27
+testing,semua foto,berat kue_lumpur (g),56,5.31,6.63
+testing,semua foto,berat onde_onde (g),56,1.0,1.16
+testing,semua foto,berat tempe_goreng (g),56,18.21,21.2
+testing,semua foto,berat total (g),112,16.35,22.82
+testing,semua foto,kalori total (kkal),112,58.37,81.77
+testing,hanya foto 1 jenis,berat kue_lapis (g),8,12.55,14.79
+testing,hanya foto 1 jenis,berat kue_lumpur (g),8,5.31,6.63
+testing,hanya foto 1 jenis,berat onde_onde (g),8,1.0,1.16
+testing,hanya foto 1 jenis,berat tempe_goreng (g),8,18.21,21.2
+testing,hanya foto 1 jenis,berat total (g),32,9.27,13.35
+testing,hanya foto 1 jenis,kalori total (kkal),32,32.84,47.96

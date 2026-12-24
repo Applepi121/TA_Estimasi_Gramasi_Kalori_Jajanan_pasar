@@ -1,0 +1,11 @@
+.venv/
+.venv-1/
+venv/
+02_Dataset/
+04_Preprocessing/resized_images/
+04_Preprocessing/augmented_images/
+05_Pelatihan_Model/checkpoints/
+05_Pelatihan_Model/runs/
+*.pt
+*.pth
+__pycache__/
