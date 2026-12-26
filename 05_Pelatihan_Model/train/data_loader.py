@@ -28,7 +28,7 @@ class SegmentationTransform:
     ) -> None:
         self.image_size = image_size
         self.is_train = is_train
-        self.color_jitter = ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.03)
+        self.color_jitter = ColorJitter(brightness=0.3, contrast=0.3, saturation=0.4, hue=0.25)
 
     def __call__(
         self, image: Image.Image, mask: Image.Image
@@ -65,8 +65,10 @@ class SegmentationTransform:
                     interpolation=InterpolationMode.NEAREST,
                     fill=0,
                 )
-            if random.random() < 0.5:
+            if random.random() < 0.7:
                 image = self.color_jitter(image)
+            if random.random() < 0.15:
+                image = TF.rgb_to_grayscale(image, num_output_channels=3)
 
         image_t = TF.to_tensor(image)
         image_t = TF.normalize(image_t, mean=IMAGENET_MEAN, std=IMAGENET_STD)

@@ -224,7 +224,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--base-channels", type=int, default=32)
     parser.add_argument("--dropout", type=float, default=0.1)
-    parser.add_argument("--patience", type=int, default=10, help="Early stopping patience (0=mati)")
+    parser.add_argument("--patience", type=int, default=15, help="Early stopping patience (0=mati)")
+    parser.add_argument("--min-epochs", type=int, default=10, help="Epoch minimal sebelum early stopping aktif")
     parser.add_argument("--use-class-weights", action="store_true")
     parser.add_argument("--no-pretrained-encoder", action="store_true")
     parser.add_argument("--image-height", type=int, default=480)
@@ -337,10 +338,11 @@ def main(argv=None) -> dict:
                     best_ckpt,
                 )
             else:
-                no_improve += 1
-                if args.patience > 0 and no_improve >= args.patience:
-                    print(f"Early stopping di epoch {epoch} (best val_mIoU={best_miou:.4f})")
-                    break
+                if epoch >= args.min_epochs:
+                    no_improve += 1
+                    if args.patience > 0 and no_improve >= args.patience:
+                        print(f"Early stopping di epoch {epoch} (best val_mIoU={best_miou:.4f})")
+                        break
 
         if best_ckpt.exists():
             state = torch.load(best_ckpt, map_location=device, weights_only=True)

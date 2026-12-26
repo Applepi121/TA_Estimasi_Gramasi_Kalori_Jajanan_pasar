@@ -47,7 +47,7 @@ class SegmentationLoss(nn.Module):
         return self.ce_weight * ce_loss + self.dice_weight * dice_loss
 
 
-def compute_class_weights(dataset, num_classes: int, max_weight: float = 5.0) -> torch.Tensor:
+def compute_class_weights(dataset, num_classes: int, max_weight: float = 2.5) -> torch.Tensor:
     """Menghitung bobot kelas 1/sqrt(frekuensi) yang dinormalisasi dari mask train."""
     counts = np.zeros(num_classes, dtype=np.float64)
     for idx in range(len(dataset)):
@@ -58,8 +58,11 @@ def compute_class_weights(dataset, num_classes: int, max_weight: float = 5.0) ->
                 counts[int(v)] += float(c)
 
     freqs = counts / max(counts.sum(), 1.0)
-    weights = np.where(freqs > 0, 1.0 / np.sqrt(np.maximum(freqs, 1e-12)), 1.0)
-    weights = np.clip(weights / weights.mean(), 0.25, max_weight)
+    pos = freqs > 0
+    weights = np.ones(num_classes, dtype=np.float64)
+    if pos.any():
+        raw = 1.0 / np.sqrt(freqs[pos])
+        weights[pos] = np.clip(raw / raw.mean(), 0.4, max_weight)
     return torch.tensor(weights, dtype=torch.float32)
 
 
