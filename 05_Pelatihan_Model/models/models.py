@@ -1,9 +1,16 @@
-"""Definisi arsitektur UNet dan ResNet34UNet untuk segmentasi semantik jajanan pasar."""
+"""Definisi arsitektur UNet, ResNet34UNet, dan ResNetRegressor untuk segmentasi & regresi."""
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torchvision.models import ResNet34_Weights, resnet34
+from torchvision.models import (
+    ResNet101_Weights,
+    ResNet34_Weights,
+    ResNet50_Weights,
+    resnet101,
+    resnet34,
+    resnet50,
+)
 
 
 class DoubleConv(nn.Module):
@@ -144,3 +151,39 @@ class ResNet34UNet(nn.Module):
         d = F.interpolate(d, size=input_size, mode="bilinear", align_corners=False)
         d = self.final_conv(d)
         return self.outc(d)
+
+
+class ResNetRegressor(nn.Module):
+    """Jaringan regresi terpisah berbasis ResNet-50/101 untuk estimasi berat (Bab 2.1.3 & 2.1.5)."""
+
+    def __init__(
+        self,
+        backbone: str = "resnet50",
+        num_outputs: int = 4,
+        pretrained: bool = True,
+        dropout_p: float = 0.2,
+    ) -> None:
+        super().__init__()
+        if backbone == "resnet50":
+            weights = ResNet50_Weights.DEFAULT if pretrained else None
+            net = resnet50(weights=weights)
+        elif backbone == "resnet101":
+            weights = ResNet101_Weights.DEFAULT if pretrained else None
+            net = resnet101(weights=weights)
+        else:
+            raise ValueError(f"Backbone regresi tidak didukung: {backbone} (pilih resnet50/resnet101)")
+
+        in_features = net.fc.in_features
+        net.fc = nn.Identity()
+        self.backbone = net
+        self.head = nn.Sequential(
+            nn.Dropout(p=dropout_p),
+            nn.Linear(in_features, 256),
+            nn.ReLU(inplace=True),
+            nn.Dropout(p=dropout_p),
+            nn.Linear(256, num_outputs),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        features = self.backbone(x)
+        return self.head(features)

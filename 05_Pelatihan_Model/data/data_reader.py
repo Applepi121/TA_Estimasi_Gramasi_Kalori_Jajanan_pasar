@@ -150,3 +150,54 @@ class ZhaoSegmentationDataset(Dataset):
 
         image_t, mask_t = _apply_or_tensor(image, mask, self.transform)
         return {"image": image_t, "mask": mask_t, "meta": {"image_id": dish_id}}
+
+
+class Nutrition5kRegressionDataset(Dataset):
+    """Dataset sekunder Nutrition5k untuk pretraining regresi berat total (Bab 1.4 & Bab 2.1.5)."""
+
+    def __init__(
+        self,
+        manifest_path: str | Path,
+        root_dir: str | Path,
+        split: str = "train",
+        transform: Optional[Callable] = None,
+        max_samples: Optional[int] = None,
+    ) -> None:
+        self.root_dir = Path(root_dir)
+        self.manifest_path = Path(manifest_path)
+        self.split = split
+        self.transform = transform
+        self.rgb_dir = self.root_dir / "02_Dataset" / "07_Dataset_Sekunder" / "Nutrition5k_rgb"
+
+        df = pd.read_csv(self.manifest_path)
+        df = df[df["split"] == split]
+        if max_samples is not None:
+            df = df.iloc[:max_samples]
+        df = df.reset_index(drop=True)
+        if df.empty:
+            raise ValueError(f"Tidak ada baris untuk split='{split}' di {self.manifest_path}")
+        self.df = df
+
+    def __len__(self) -> int:
+        return len(self.df)
+
+    def __getitem__(self, idx: int) -> dict:
+        row = self.df.iloc[idx]
+        dish_id = str(row["dish_id"])
+        rgb_path = self.rgb_dir / f"{dish_id}.png"
+
+        with Image.open(rgb_path) as img:
+            image = img.convert("RGB")
+
+        if self.transform is not None:
+            image_t = self.transform(image)
+        else:
+            img_np = np.asarray(image, dtype=np.float32) / 255.0
+            image_t = torch.from_numpy(img_np).permute(2, 0, 1).contiguous()
+
+        target = torch.tensor([float(row["massa_g"])], dtype=torch.float32)
+        return {
+            "image": image_t,
+            "target": target,
+            "meta": {"dish_id": dish_id, "kalori_kkal": float(row["kalori_kkal"])},
+        }

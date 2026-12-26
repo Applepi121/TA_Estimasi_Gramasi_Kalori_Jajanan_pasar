@@ -48,12 +48,12 @@ class SegmentationTransform:
                 mask = TF.vflip(mask)
             if random.random() < 0.5:
                 angle = random.uniform(-15.0, 15.0)
-                scale = random.uniform(0.9, 1.1)
+                # Skala dikunci 1.0 (Bab 2.1.6: ukuran objek relatif terhadap koin berkaitan dengan berat)
                 image = TF.affine(
                     image,
                     angle=angle,
                     translate=[0, 0],
-                    scale=scale,
+                    scale=1.0,
                     shear=[0.0, 0.0],
                     interpolation=InterpolationMode.BILINEAR,
                     fill=0,
@@ -62,7 +62,7 @@ class SegmentationTransform:
                     mask,
                     angle=angle,
                     translate=[0, 0],
-                    scale=scale,
+                    scale=1.0,
                     shear=[0.0, 0.0],
                     interpolation=InterpolationMode.NEAREST,
                     fill=0,

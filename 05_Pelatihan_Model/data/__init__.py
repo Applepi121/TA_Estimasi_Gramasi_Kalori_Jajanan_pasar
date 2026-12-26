@@ -7,6 +7,7 @@ from data.data_reader import (
     NUM_CLASSES,
     ZHAO_CLASS_NAMES,
     JajananSegmentationDataset,
+    Nutrition5kRegressionDataset,
     ZhaoSegmentationDataset,
 )
 
@@ -18,4 +19,5 @@ __all__ = [
     "NUM_CLASSES",
     "JajananSegmentationDataset",
     "ZhaoSegmentationDataset",
+    "Nutrition5kRegressionDataset",
 ]

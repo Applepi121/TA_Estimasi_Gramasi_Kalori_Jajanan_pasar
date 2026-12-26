@@ -158,18 +158,23 @@ def run(
     metrics = _compute_segmentation_metrics(conf_mat, class_names=class_names)
     metrics["loss"] = total_loss / max(n_batches, 1)
 
-    if density_coef is not None and err_berat_total:
-        ew = np.asarray(err_berat_total, dtype=np.float64)
-        ec = np.asarray(err_kalori_total, dtype=np.float64)
-        metrics["berat_total_mae_g"] = float(np.mean(np.abs(ew)))
-        metrics["berat_total_rmse_g"] = float(np.sqrt(np.mean(ew ** 2)))
-        metrics["kalori_total_mae_kkal"] = float(np.mean(np.abs(ec)))
-        metrics["kalori_total_rmse_kkal"] = float(np.sqrt(np.mean(ec ** 2)))
-        metrics["per_jenis_mae_g"] = {
-            n: (round(float(np.mean(np.abs(errs))), 2) if errs else None)
-            for n, errs in err_per_jenis.items()
-        }
+    if density_coef is not None:
         metrics["koin_tidak_terdeteksi"] = koin_missing
+        if err_berat_total:
+            ew = np.asarray(err_berat_total, dtype=np.float64)
+            ec = np.asarray(err_kalori_total, dtype=np.float64)
+            metrics["berat_total_mae_g"] = float(np.mean(np.abs(ew)))
+            metrics["berat_total_rmse_g"] = float(np.sqrt(np.mean(ew ** 2)))
+            metrics["kalori_total_mae_kkal"] = float(np.mean(np.abs(ec)))
+            metrics["kalori_total_rmse_kkal"] = float(np.sqrt(np.mean(ec ** 2)))
+            metrics["per_jenis_mae_g"] = {
+                n: (round(float(np.mean(np.abs(errs))), 2) if errs else None)
+                for n, errs in err_per_jenis.items()
+            }
+            metrics["per_jenis_rmse_g"] = {
+                n: (round(float(np.sqrt(np.mean(np.asarray(errs, dtype=np.float64) ** 2))), 2) if errs else None)
+                for n, errs in err_per_jenis.items()
+            }
 
     return metrics
 
