@@ -17,11 +17,10 @@ from data.data_reader import (  # noqa: E402
     CLASS_NAMES,
     KELAS_JAJANAN,
     KKAL_PER_100G,
-    NUM_CLASSES,
     ZHAO_CLASS_NAMES,
     JajananSegmentationDataset,
 )
-from models.init_model import init_model  # noqa: E402
+from models.init_model import compute_class_weights, init_model  # noqa: E402
 from train.data_loader import build_dataloaders  # noqa: E402
 
 DIAM_KOIN_MM = 27.0
@@ -76,6 +75,11 @@ def _compute_segmentation_metrics(conf_mat: np.ndarray, class_names: list[str]) 
     dice = np.divide(2 * tp, dice_denom, out=np.full_like(tp, np.nan), where=dice_denom > 0)
     pixel_acc = float(tp.sum() / max(conf_mat.sum(), 1))
 
+    row_sums = conf_mat.sum(axis=1, keepdims=True).astype(np.float64)
+    conf_pct = np.divide(
+        conf_mat * 100.0, row_sums, out=np.zeros_like(conf_mat, dtype=np.float64), where=row_sums > 0
+    )
+
     return {
         "pixel_acc": pixel_acc,
         "mIoU": float(np.nanmean(iou)),
@@ -83,6 +87,10 @@ def _compute_segmentation_metrics(conf_mat: np.ndarray, class_names: list[str]) 
         "per_class_iou": {
             class_names[i]: (None if np.isnan(iou[i]) else float(iou[i]))
             for i in range(len(class_names))
+        },
+        "confusion_matrix_pct": {
+            class_names[r]: {class_names[c]: round(float(conf_pct[r, c]), 2) for c in range(len(class_names))}
+            for r in range(len(class_names))
         },
     }
 
@@ -96,7 +104,7 @@ def run(
     density_coef: Optional[dict[str, float]] = None,
     class_names: list[str] = CLASS_NAMES,
 ) -> dict:
-    """Menjalankan evaluasi segmentasi dan (untuk dataset primer) estimasi gramasi/kalori."""
+    """Menjalankan evaluasi segmentasi (termasuk confusion matrix) dan estimasi gramasi/kalori."""
     num_classes = len(class_names)
     model.eval()
     total_loss = 0.0
@@ -105,6 +113,7 @@ def run(
 
     err_berat_total = []
     err_kalori_total = []
+    err_per_jenis: dict[str, list[float]] = {n: [] for n in KELAS_JAJANAN.values()}
     koin_missing = 0
 
     for batch in loader:
@@ -134,15 +143,17 @@ def run(
                 if not mm2:
                     koin_missing += 1
                     continue
-                pred_w_total = sum(density_coef[n] * mm2[n] for n in KELAS_JAJANAN.values())
+                pred_w = {n: density_coef[n] * mm2[n] for n in KELAS_JAJANAN.values()}
+                pred_w_total = sum(pred_w.values())
                 pred_c_total = sum(
-                    density_coef[n] * mm2[n] * KKAL_PER_100G[n] / 100.0
-                    for n in KELAS_JAJANAN.values()
+                    pred_w[n] * KKAL_PER_100G[n] / 100.0 for n in KELAS_JAJANAN.values()
                 )
-                true_w_total = float(meta["berat_total_g"][i])
-                true_c_total = float(meta["kalori_total_kkal"][i])
-                err_berat_total.append(pred_w_total - true_w_total)
-                err_kalori_total.append(pred_c_total - true_c_total)
+                err_berat_total.append(pred_w_total - float(meta["berat_total_g"][i]))
+                err_kalori_total.append(pred_c_total - float(meta["kalori_total_kkal"][i]))
+                for n in KELAS_JAJANAN.values():
+                    true_w_j = float(meta[f"berat_{n}_g"][i])
+                    if true_w_j > 0:
+                        err_per_jenis[n].append(pred_w[n] - true_w_j)
 
     metrics = _compute_segmentation_metrics(conf_mat, class_names=class_names)
     metrics["loss"] = total_loss / max(n_batches, 1)
@@ -154,6 +165,10 @@ def run(
         metrics["berat_total_rmse_g"] = float(np.sqrt(np.mean(ew ** 2)))
         metrics["kalori_total_mae_kkal"] = float(np.mean(np.abs(ec)))
         metrics["kalori_total_rmse_kkal"] = float(np.sqrt(np.mean(ec ** 2)))
+        metrics["per_jenis_mae_g"] = {
+            n: (round(float(np.mean(np.abs(errs))), 2) if errs else None)
+            for n, errs in err_per_jenis.items()
+        }
         metrics["koin_tidak_terdeteksi"] = koin_missing
 
     return metrics
@@ -200,17 +215,23 @@ def parse_args(argv=None) -> argparse.Namespace:
         description="Pretraining (Zhao) & Fine-tuning/Evaluasi U-Net Jajanan Pasar"
     )
     parser.add_argument("--dataset", choices=["primer", "zhao"], default="primer")
+    parser.add_argument("--arch", choices=["unet", "resnet34_unet"], default="unet")
     parser.add_argument("--root", type=Path, default=default_root, help="Root folder proyek")
     parser.add_argument("--manifest", type=Path, default=None, help="Path manifest CSV opsional")
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--base-channels", type=int, default=32)
+    parser.add_argument("--dropout", type=float, default=0.1)
+    parser.add_argument("--patience", type=int, default=10, help="Early stopping patience (0=mati)")
+    parser.add_argument("--use-class-weights", action="store_true")
+    parser.add_argument("--no-pretrained-encoder", action="store_true")
     parser.add_argument("--image-height", type=int, default=480)
     parser.add_argument("--image-width", type=int, default=640)
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--n-kelas", type=int, default=None, help="Filter jumlah kelas primer (mis. 1)")
-    parser.add_argument("--max-train-samples", type=int, default=None, help="Batasi sampel train (mis. 1)")
+    parser.add_argument("--max-train-samples", type=int, default=None, help="Batasi sampel train")
     parser.add_argument("--max-eval-samples", type=int, default=None, help="Batasi sampel valid/test")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Checkpoint sama-kelas untuk lanjut/eval")
     parser.add_argument("--pretrained", type=Path, default=None, help="Checkpoint pretraining Zhao untuk transfer")
@@ -242,10 +263,20 @@ def main(argv=None) -> dict:
         max_eval_samples=args.max_eval_samples,
     )
 
+    class_weights = None
+    if args.use_class_weights:
+        class_weights = compute_class_weights(datasets["train"], num_classes=num_classes)
+        print("Class weights:", [round(float(w), 3) for w in class_weights])
+
     bundle = init_model(
+        arch=args.arch,
         num_classes=num_classes,
         base_channels=args.base_channels,
+        dropout_p=args.dropout,
+        pretrained_encoder=not args.no_pretrained_encoder,
         lr=args.lr,
+        weight_decay=args.weight_decay,
+        class_weights=class_weights,
         checkpoint_path=args.checkpoint,
         pretrained_path=args.pretrained,
     )
@@ -256,7 +287,7 @@ def main(argv=None) -> dict:
     device = bundle["device"]
 
     split_info = ", ".join(f"{k}={len(v)}" for k, v in datasets.items())
-    print(f"Dataset={args.dataset} ({num_classes} kelas) | Device={device} | {split_info}")
+    print(f"Arch={args.arch} | Dataset={args.dataset} ({num_classes} kelas) | Device={device} | {split_info}")
 
     density_coef = None
     if args.dataset == "primer":
@@ -273,11 +304,12 @@ def main(argv=None) -> dict:
         print("Koefisien gramasi train (g/mm2):", {k: round(v, 5) for k, v in density_coef.items()})
 
     args.save_dir.mkdir(parents=True, exist_ok=True)
-    default_name = "pretrained_zhao.pth" if args.dataset == "zhao" else "best_unet_jajanan_pasar.pth"
+    default_name = f"pretrained_zhao_{args.arch}.pth" if args.dataset == "zhao" else f"best_{args.arch}_jajanan_pasar.pth"
     best_ckpt = args.save_dir / (args.save_name or default_name)
 
     if not args.eval_only:
         best_miou = -1.0
+        no_improve = 0
         scaler = torch.amp.GradScaler("cuda") if device.type == "cuda" else None
 
         for epoch in range(1, args.epochs + 1):
@@ -299,10 +331,16 @@ def main(argv=None) -> dict:
             )
             if val_metrics["mIoU"] > best_miou:
                 best_miou = val_metrics["mIoU"]
+                no_improve = 0
                 torch.save(
                     {"epoch": epoch, "model_state_dict": model.state_dict(), "val_mIoU": best_miou},
                     best_ckpt,
                 )
+            else:
+                no_improve += 1
+                if args.patience > 0 and no_improve >= args.patience:
+                    print(f"Early stopping di epoch {epoch} (best val_mIoU={best_miou:.4f})")
+                    break
 
         if best_ckpt.exists():
             state = torch.load(best_ckpt, map_location=device, weights_only=True)

@@ -1,17 +1,18 @@
-"""Inisialisasi model, fungsi loss, transfer bobot pretraining, optimizer, dan scheduler."""
+"""Inisialisasi model, class weights, fungsi loss, transfer bobot, optimizer, dan scheduler."""
 
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from models.models import UNet
+from models.models import ResNet34UNet, UNet
 
 
 class SegmentationLoss(nn.Module):
-    """Kombinasi CrossEntropyLoss dan soft multi-class DiceLoss."""
+    """Kombinasi CrossEntropyLoss (berbobot opsional) dan soft multi-class DiceLoss."""
 
     def __init__(
         self,
@@ -46,8 +47,24 @@ class SegmentationLoss(nn.Module):
         return self.ce_weight * ce_loss + self.dice_weight * dice_loss
 
 
+def compute_class_weights(dataset, num_classes: int, max_weight: float = 5.0) -> torch.Tensor:
+    """Menghitung bobot kelas 1/sqrt(frekuensi) yang dinormalisasi dari mask train."""
+    counts = np.zeros(num_classes, dtype=np.float64)
+    for idx in range(len(dataset)):
+        mask_np = dataset[idx]["mask"].cpu().numpy()
+        vals, cnt = np.unique(mask_np, return_counts=True)
+        for v, c in zip(vals, cnt):
+            if 0 <= int(v) < num_classes:
+                counts[int(v)] += float(c)
+
+    freqs = counts / max(counts.sum(), 1.0)
+    weights = np.where(freqs > 0, 1.0 / np.sqrt(np.maximum(freqs, 1e-12)), 1.0)
+    weights = np.clip(weights / weights.mean(), 0.25, max_weight)
+    return torch.tensor(weights, dtype=torch.float32)
+
+
 def _load_pretrained_backbone(model: nn.Module, path: Path, device: torch.device) -> None:
-    """Memuat bobot dari checkpoint pretraining (mis. Zhao 2 kelas) dan melewati head outc jika beda ukuran."""
+    """Memuat bobot dari checkpoint pretraining dan melewati head outc jika beda jumlah kelas."""
     state = torch.load(path, map_location=device, weights_only=True)
     src_dict = state["model_state_dict"] if "model_state_dict" in state else state
     dst_dict = model.state_dict()
@@ -60,24 +77,40 @@ def _load_pretrained_backbone(model: nn.Module, path: Path, device: torch.device
 
 
 def init_model(
+    arch: str = "unet",
     in_channels: int = 3,
     num_classes: int = 6,
     base_channels: int = 32,
+    dropout_p: float = 0.1,
+    pretrained_encoder: bool = True,
     lr: float = 1e-3,
     weight_decay: float = 1e-4,
+    class_weights: Optional[torch.Tensor] = None,
     device: Optional[torch.device] = None,
     checkpoint_path: Optional[str | Path] = None,
     pretrained_path: Optional[str | Path] = None,
 ) -> dict:
-    """Menginisialisasi UNet, criterion, optimizer, dan scheduler."""
+    """Menginisialisasi model (unet/resnet34_unet), criterion, optimizer, dan scheduler."""
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    model = UNet(
-        in_channels=in_channels,
-        num_classes=num_classes,
-        base_channels=base_channels,
-    ).to(device)
+    if arch == "unet":
+        model: nn.Module = UNet(
+            in_channels=in_channels,
+            num_classes=num_classes,
+            base_channels=base_channels,
+            dropout_p=dropout_p,
+        )
+    elif arch == "resnet34_unet":
+        model = ResNet34UNet(
+            num_classes=num_classes,
+            pretrained_encoder=pretrained_encoder,
+            dropout_p=dropout_p,
+        )
+    else:
+        raise ValueError(f"Arsitektur tidak dikenal: {arch}")
+
+    model = model.to(device)
 
     if checkpoint_path is not None and Path(checkpoint_path).exists():
         state = torch.load(checkpoint_path, map_location=device, weights_only=True)
@@ -86,10 +119,11 @@ def init_model(
     elif pretrained_path is not None and Path(pretrained_path).exists():
         _load_pretrained_backbone(model, Path(pretrained_path), device)
 
-    criterion = SegmentationLoss(num_classes=num_classes).to(device)
+    cw = class_weights.to(device) if class_weights is not None else None
+    criterion = SegmentationLoss(num_classes=num_classes, class_weights=cw).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="max", factor=0.5, patience=4
+        optimizer, mode="max", factor=0.5, patience=3
     )
 
     return {
