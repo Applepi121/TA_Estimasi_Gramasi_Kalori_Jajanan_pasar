@@ -201,3 +201,68 @@ class Nutrition5kRegressionDataset(Dataset):
             "target": target,
             "meta": {"dish_id": dish_id, "kalori_kkal": float(row["kalori_kkal"])},
         }
+
+
+REGRESSION_TARGETS = [
+    "berat_kue_lapis_g",
+    "berat_kue_lumpur_g",
+    "berat_onde_onde_g",
+    "berat_tempe_goreng_g",
+]
+
+
+class JajananRegressionDataset(Dataset):
+    """Dataset primer untuk regresi 4 berat jenis jajanan (Bab 2.1.5)."""
+
+    def __init__(
+        self,
+        manifest_path: str | Path,
+        root_dir: str | Path,
+        split: str = "train",
+        transform: Optional[Callable] = None,
+        n_kelas: Optional[int] = None,
+        max_samples: Optional[int] = None,
+    ) -> None:
+        self.root_dir = Path(root_dir)
+        self.manifest_path = Path(manifest_path)
+        self.split = split
+        self.transform = transform
+
+        df = pd.read_csv(self.manifest_path)
+        df = df[df["split_final"] == split]
+        if n_kelas is not None:
+            df = df[df["n_kelas"] == n_kelas]
+        if max_samples is not None:
+            df = df.iloc[:max_samples]
+        df = df.reset_index(drop=True)
+        if df.empty:
+            raise ValueError(
+                f"Tidak ada baris untuk split='{split}' (n_kelas={n_kelas}) di {self.manifest_path}"
+            )
+        self.df = df
+
+    def __len__(self) -> int:
+        return len(self.df)
+
+    def _resolve_path(self, rel_path: str) -> Path:
+        return self.root_dir / str(rel_path).replace("\\", "/")
+
+    def __getitem__(self, idx: int) -> dict:
+        row = self.df.iloc[idx]
+        with Image.open(self._resolve_path(row["foto"])) as img:
+            image = img.convert("RGB")
+
+        if self.transform is not None:
+            image_t = self.transform(image)
+        else:
+            img_np = np.asarray(image, dtype=np.float32) / 255.0
+            image_t = torch.from_numpy(img_np).permute(2, 0, 1).contiguous()
+
+        target = torch.tensor([float(row[c]) for c in REGRESSION_TARGETS], dtype=torch.float32)
+        meta = {
+            "image_id": str(row["image_id"]),
+            "n_kelas": int(row["n_kelas"]),
+            "berat_total_g": float(row["berat_total_g"]),
+            "kalori_total_kkal": float(row["kalori_total_kkal"]),
+        }
+        return {"image": image_t, "target": target, "meta": meta}

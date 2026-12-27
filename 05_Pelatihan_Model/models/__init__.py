@@ -1,6 +1,11 @@
 """Paket arsitektur dan inisialisasi model."""
 
-from models.init_model import SegmentationLoss, compute_class_weights, init_model
+from models.init_model import (
+    SegmentationLoss,
+    compute_class_weights,
+    init_model,
+    init_regression_model,
+)
 from models.models import ResNet34UNet, ResNetRegressor, UNet
 
 __all__ = [
@@ -10,4 +15,5 @@ __all__ = [
     "SegmentationLoss",
     "compute_class_weights",
     "init_model",
+    "init_regression_model",
 ]

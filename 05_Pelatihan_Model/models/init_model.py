@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from models.models import ResNet34UNet, UNet
+from models.models import ResNet34UNet, ResNetRegressor, UNet
 
 
 class SegmentationLoss(nn.Module):
@@ -126,7 +126,59 @@ def init_model(
     criterion = SegmentationLoss(num_classes=num_classes, class_weights=cw).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="max", factor=0.5, patience=3
+        optimizer, mode="max", factor=0.5, patience=6
+    )
+
+    return {
+        "model": model,
+        "criterion": criterion,
+        "optimizer": optimizer,
+        "scheduler": scheduler,
+        "device": device,
+    }
+
+
+def init_regression_model(
+    backbone: str = "resnet50",
+    num_outputs: int = 4,
+    pretrained: bool = True,
+    dropout_p: float = 0.2,
+    lr: float = 3e-4,
+    weight_decay: float = 1e-4,
+    loss_name: str = "smooth_l1",
+    device: Optional[torch.device] = None,
+    checkpoint_path: Optional[str | Path] = None,
+    pretrained_path: Optional[str | Path] = None,
+) -> dict:
+    """Menginisialisasi ResNetRegressor (50/101), loss regresi, optimizer, dan scheduler."""
+    if device is None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    model = ResNetRegressor(
+        backbone=backbone,
+        num_outputs=num_outputs,
+        pretrained=pretrained,
+        dropout_p=dropout_p,
+    ).to(device)
+
+    if checkpoint_path is not None and Path(checkpoint_path).exists():
+        state = torch.load(checkpoint_path, map_location=device, weights_only=True)
+        model_state = state["model_state_dict"] if "model_state_dict" in state else state
+        model.load_state_dict(model_state)
+    elif pretrained_path is not None and Path(pretrained_path).exists():
+        _load_pretrained_backbone(model, Path(pretrained_path), device)
+
+    if loss_name == "smooth_l1":
+        criterion: nn.Module = nn.SmoothL1Loss(beta=5.0)
+    elif loss_name == "mse":
+        criterion = nn.MSELoss()
+    else:
+        raise ValueError(f"Loss regresi tidak dikenal: {loss_name}")
+    criterion = criterion.to(device)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer, mode="min", factor=0.5, patience=4
     )
 
     return {
